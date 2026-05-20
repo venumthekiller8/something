@@ -13,13 +13,21 @@ export function Layout() {
   // affect every page. Settings are persisted in localStorage so this also
   // re-applies after a reload.
   useEffect(() => {
-    const html = document.documentElement;
-    html.classList.toggle('scanlines', progress.settings.scanlines);
-    html.classList.toggle('reduce-motion-aware', progress.settings.reduceMotion);
+    const body = document.body;
+    if (progress.settings.scanlines) {
+      body.setAttribute('data-scanlines', 'true');
+    } else {
+      body.removeAttribute('data-scanlines');
+    }
+    if (progress.settings.reduceMotion) {
+      body.setAttribute('data-reduce-motion', 'true');
+    } else {
+      body.removeAttribute('data-reduce-motion');
+    }
   }, [progress.settings.scanlines, progress.settings.reduceMotion]);
 
   const navLinkClasses = ({ isActive }: { isActive: boolean }) =>
-    `px-3 py-1.5 rounded text-sm transition-colors ${
+    `px-3 py-1.5 rounded text-sm transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none ${
       isActive
         ? 'text-[var(--accent)] border border-[var(--accent)]'
         : 'text-terminal-dim hover:text-terminal-fg border border-transparent'
@@ -29,11 +37,14 @@ export function Layout() {
     <div className="min-h-full flex flex-col">
       <header className="border-b border-terminal-line bg-terminal-bg/80 backdrop-blur sticky top-0 z-40">
         <div className="max-w-6xl mx-auto px-4 py-3 flex items-center gap-3 flex-wrap">
-          <Link to="/" className="font-bold text-lg flex items-center gap-2">
+          <Link
+            to="/"
+            className="font-bold text-lg flex items-center gap-2 focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none rounded"
+          >
             <span className="text-[var(--accent)]">&gt;_</span>
             <span>recon.academy</span>
           </Link>
-          <nav className="flex items-center gap-1 ml-2">
+          <nav className="flex items-center gap-1 ml-2" aria-label="primary">
             <NavLink to="/" end className={navLinkClasses}>
               home
             </NavLink>
@@ -62,7 +73,7 @@ export function Layout() {
             </div>
             <NavLink
               to="/profile"
-              className="pill hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              className="pill hover:border-[var(--accent)] hover:text-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
             >
               profile
             </NavLink>
@@ -75,13 +86,22 @@ export function Layout() {
       </main>
 
       <footer className="border-t border-terminal-line text-xs text-terminal-dim">
-        <div className="max-w-6xl mx-auto px-4 py-4 flex flex-wrap gap-3 justify-between">
-          <span>
-            Recon Academy. Information is public; <em>actions on systems</em> require
-            authorization. Practice on your own infrastructure or
+        <div className="max-w-6xl mx-auto px-4 py-4 flex flex-wrap gap-3 justify-between items-center">
+          <span className="max-w-prose">
+            Recon Academy. Information is public; <em>actions on systems</em>{' '}
+            require authorization. Practice on your own infrastructure or
             consenting targets only.
           </span>
-          <span>v0.1 · static · no backend · no telemetry</span>
+          <span className="flex items-center gap-3">
+            <Link
+              to="/about"
+              className="underline hover:text-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+            >
+              about / ethics
+            </Link>
+            <span aria-hidden>·</span>
+            <span>v1.0 · static · no backend · no telemetry</span>
+          </span>
         </div>
       </footer>
 

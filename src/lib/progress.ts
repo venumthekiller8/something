@@ -16,9 +16,10 @@ export interface Settings {
 }
 
 export interface Streak {
-  /** ISO date string YYYY-MM-DD of the most recent active day. */
+  /** ISO date string YYYY-MM-DD (UTC) of the most recent active day. */
   lastDay: string | null;
   count: number;
+  longest: number;
 }
 
 export interface Progress {
@@ -40,19 +41,52 @@ export function defaultProgress(): Progress {
     xp: 0,
     level: 1,
     achievements: [],
-    streak: { lastDay: null, count: 0 },
+    streak: { lastDay: null, count: 0, longest: 0 },
     settings: { reduceMotion: false, scanlines: false, audio: false },
   };
 }
 
+/** Controllable clock. Tests stub via setNow(); production uses Date.now. */
+let nowFn: () => number = () => Date.now();
+export function setNow(fn: () => number): void {
+  nowFn = fn;
+}
+export function resetNow(): void {
+  nowFn = () => Date.now();
+}
+
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return new Date(nowFn()).toISOString().slice(0, 10);
 }
 
 function yesterdayIsoFor(day: string): string {
   const d = new Date(day + 'T00:00:00Z');
   d.setUTCDate(d.getUTCDate() - 1);
   return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Hooks into the progress store so framework-level concerns (achievements,
+ * toasts) can react to mutations without progress.ts importing them.
+ *
+ * - `evaluateAchievements`: given current progress, returns the full set of
+ *   achievement ids that should currently be unlocked. The store appends
+ *   any newly-unlocked ids to `progress.achievements` and fires
+ *   `onAchievementUnlocked` for each.
+ * - `onLevelUp`: invoked once per level crossed when XP advances.
+ */
+export interface ProgressIntegrations {
+  evaluateAchievements?: (p: Progress) => string[];
+  onAchievementUnlocked?: (id: string, p: Progress) => void;
+  onLevelUp?: (newLevel: number, p: Progress) => void;
+}
+
+let integrations: ProgressIntegrations = {};
+export function setIntegrations(int: ProgressIntegrations): void {
+  integrations = { ...int };
+}
+export function clearIntegrations(): void {
+  integrations = {};
 }
 
 /**
@@ -64,8 +98,6 @@ function migrate(raw: unknown): Progress {
   if (!raw || typeof raw !== 'object') return fallback;
   const obj = raw as Partial<Progress> & { schemaVersion?: number };
   if (obj.schemaVersion !== SCHEMA_VERSION) return fallback;
-  // Defensive: backfill any missing fields from a fresh default so we never
-  // crash on a partial payload (e.g., an older build that lacked `audio`).
   return {
     schemaVersion: SCHEMA_VERSION,
     completedLessons: Array.isArray(obj.completedLessons) ? [...obj.completedLessons] : [],
@@ -76,6 +108,10 @@ function migrate(raw: unknown): Progress {
     streak: {
       lastDay: obj.streak?.lastDay ?? null,
       count: obj.streak?.count ?? 0,
+      longest:
+        typeof obj.streak?.longest === 'number'
+          ? obj.streak.longest
+          : (obj.streak?.count ?? 0),
     },
     settings: {
       reduceMotion: !!obj.settings?.reduceMotion,
@@ -83,6 +119,31 @@ function migrate(raw: unknown): Progress {
       audio: !!obj.settings?.audio,
     },
   };
+}
+
+/**
+ * Validate an arbitrary value as a Progress record. Used by the import-
+ * progress feature on ProfilePage. Returns the parsed Progress on success
+ * or a string error message on failure.
+ */
+export function parseProgressJson(input: unknown): Progress | { error: string } {
+  if (!input || typeof input !== 'object') {
+    return { error: 'Not a progress object.' };
+  }
+  const obj = input as Partial<Progress> & { schemaVersion?: number };
+  if (obj.schemaVersion !== SCHEMA_VERSION) {
+    return { error: `Unsupported schemaVersion: ${String(obj.schemaVersion)}` };
+  }
+  if (!Array.isArray(obj.completedLessons)) {
+    return { error: 'completedLessons must be an array' };
+  }
+  if (!obj.completedChallenges || typeof obj.completedChallenges !== 'object') {
+    return { error: 'completedChallenges must be an object' };
+  }
+  if (typeof obj.xp !== 'number' || obj.xp < 0) {
+    return { error: 'xp must be a non-negative number' };
+  }
+  return migrate(obj);
 }
 
 type Listener = (progress: Progress) => void;
@@ -113,7 +174,7 @@ class ProgressStore {
     return this.state;
   }
 
-  /** Replace the entire progress object. Used by tests and reset(). */
+  /** Replace the entire progress object. Used by tests, reset, and import. */
   save(next: Progress): void {
     this.state = { ...next, schemaVersion: SCHEMA_VERSION };
     try {
@@ -151,18 +212,22 @@ class ProgressStore {
       [challengeId]: {
         attempts: meta.attempts,
         hintsUsed: meta.hintsUsed,
-        completedAt: existing?.completedAt ?? Date.now(),
+        completedAt: existing?.completedAt ?? nowFn(),
       },
     };
     const delta = existing ? 0 : Math.max(0, awardedXp | 0);
+    const beforeLevel = this.state.level;
     const xp = this.state.xp + delta;
+    const afterLevel = levelForXp(xp);
     this.save({
       ...this.state,
       completedChallenges,
       xp,
-      level: levelForXp(xp),
+      level: afterLevel,
       streak: this.touchStreak(),
     });
+    if (afterLevel > beforeLevel) this.fireLevelUps(beforeLevel, afterLevel);
+    this.runAchievementHooks();
     return delta;
   }
 
@@ -175,14 +240,18 @@ class ProgressStore {
       completedLessons: [...this.state.completedLessons, lessonId],
       streak: this.touchStreak(),
     });
+    this.runAchievementHooks();
     return true;
   }
 
-  /** Add raw XP. Cannot drive XP below zero. */
+  /** Add raw XP. Cannot drive XP below zero. Fires level-up hooks. */
   addXp(amount: number): void {
     if (!this.loaded) this.load();
+    const beforeLevel = this.state.level;
     const xp = Math.max(0, this.state.xp + (amount | 0));
-    this.save({ ...this.state, xp, level: levelForXp(xp) });
+    const afterLevel = levelForXp(xp);
+    this.save({ ...this.state, xp, level: afterLevel });
+    if (afterLevel > beforeLevel) this.fireLevelUps(beforeLevel, afterLevel);
   }
 
   /** Spend XP without going negative. Returns the actual spent amount. */
@@ -204,6 +273,7 @@ class ProgressStore {
       ...this.state,
       achievements: [...this.state.achievements, id],
     });
+    integrations.onAchievementUnlocked?.(id, this.state);
     return true;
   }
 
@@ -215,18 +285,64 @@ class ProgressStore {
     });
   }
 
+  /**
+   * Replace the entire progress object (used by the Import button on
+   * ProfilePage). Skips integration hooks - the imported state is
+   * authoritative as-is.
+   */
+  importProgress(next: Progress): void {
+    this.save(next);
+  }
+
   resetAll(): void {
     this.save(defaultProgress());
   }
 
+  /**
+   * Touch the streak counter for "today". Pure transformation: returns the
+   * new streak record without persisting. The caller composes it into
+   * the next save.
+   */
   private touchStreak(): Streak {
     const today = todayIso();
     const cur = this.state.streak;
     if (cur.lastDay === today) return cur;
+    let count: number;
     if (cur.lastDay && yesterdayIsoFor(today) === cur.lastDay) {
-      return { lastDay: today, count: cur.count + 1 };
+      count = cur.count + 1;
+    } else {
+      count = 1;
     }
-    return { lastDay: today, count: 1 };
+    const longest = Math.max(cur.longest ?? cur.count ?? 0, count);
+    return { lastDay: today, count, longest };
+  }
+
+  private fireLevelUps(before: number, after: number): void {
+    if (!integrations.onLevelUp) return;
+    for (let l = before + 1; l <= after; l++) {
+      integrations.onLevelUp(l, this.state);
+    }
+  }
+
+  /**
+   * Re-evaluate every achievement predicate via the integration hook.
+   * Newly-unlocked ids are appended to `progress.achievements` (in order)
+   * and `onAchievementUnlocked` is fired once per id.
+   */
+  private runAchievementHooks(): void {
+    const evalFn = integrations.evaluateAchievements;
+    if (!evalFn) return;
+    const desired = evalFn(this.state);
+    const current = new Set(this.state.achievements);
+    const newly = desired.filter((id) => !current.has(id));
+    if (newly.length === 0) return;
+    this.save({
+      ...this.state,
+      achievements: [...this.state.achievements, ...newly],
+    });
+    for (const id of newly) {
+      integrations.onAchievementUnlocked?.(id, this.state);
+    }
   }
 }
 

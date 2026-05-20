@@ -189,7 +189,107 @@ These are encoded as pure functions in `src/lib/unlocks.ts` and unit-tested:
 | 4     | 450       |
 | 5     | 800       |
 
-A learner reaches level 2 after their first lesson, then ramps.
+A learner reaches level 2 after their first lesson, then ramps. Crossing
+a level boundary fires a "Level N reached" toast.
+
+## Achievements
+
+The achievement catalog lives in `src/data/achievements.ts`. Every entry
+declares an `id`, `title`, `description`, `icon`, and a pure `predicate`
+that takes `(progress, allLessons)` and returns a boolean. The progress
+store re-evaluates every predicate after each `markChallengeComplete` /
+`markLessonComplete`; newly satisfied predicates are appended to
+`progress.achievements` (idempotent, never duplicated) and an
+"Achievement unlocked" toast is emitted. Predicates are pure and
+deterministic so the same progress always yields the same achievement
+set.
+
+The v1 catalog ships sixteen achievements covering first-step progress
+(*First Footprint*), themed mastery (*DNS Whisperer*, *Cert Sleuth*),
+boss clears (*Tier 1 Cleared*, *Subdomain Hunter*, *Operator Online*,
+*Architect*), the *Capstone Cleared* trophy, behavioral merits
+(*Zero Hint Run*, *Speedrunner*, *No Wrong Answers*), the
+*7-Day Streak* loyalty badge, and curriculum-checkpoint trophies for
+the standout late-game lessons (*Source Mapper*, *jq Ninja*,
+*Methodologist*, *Ethics First*).
+
+## Streaks
+
+`progress.streak` tracks `lastDay` (UTC `YYYY-MM-DD`), `count` (current
+consecutive-day count), and `longest` (the all-time max). Logic lives
+in `src/lib/progress.ts`:
+
+- Same UTC day as `lastDay`: no change.
+- Exactly one UTC day later: `count++`, `lastDay = today`, `longest`
+  bumps if exceeded.
+- More than one day later: `count = 1`, `lastDay = today`, `longest`
+  is preserved.
+
+The clock is injected via `setNow(fn)` so tests can drive transitions
+deterministically without mocking `Date`. See
+`src/lib/__tests__/streak.test.ts`.
+
+## Settings
+
+The Profile page exposes three persisted toggles via
+`progressActions.updateSettings`:
+
+| Toggle           | Effect                                                                 |
+|------------------|------------------------------------------------------------------------|
+| CRT scanlines    | Body-level repeating-gradient overlay (low opacity, `pointer-events: none`). Toggled via `data-scanlines="true"` on `<body>`. |
+| Reduce motion    | Disables challenge shake / pulse / XP-pill animations and the Terminal typewriter. Pairs with the OS-level `prefers-reduced-motion` media query so either source is sufficient. |
+| Audio feedback   | Off by default. When on, `src/lib/audio.ts` plays a tiny synthesized beep on challenge success / failure via `OscillatorNode`. No external audio assets. |
+
+Two backup actions live next to the settings:
+
+- **Export progress** downloads the current `progress` object as JSON
+  (`recon-academy-progress-YYYY-MM-DD.json`) via a `Blob` +
+  `URL.createObjectURL` (no server, no extra fetch).
+- **Import progress** opens a file picker, validates the JSON via
+  `parseProgressJson` (rejects unknown `schemaVersion`), and replaces
+  the current state on success.
+
+A two-step **Danger zone** wipes the entire `recon-academy:progress:v1`
+key when both confirmations are clicked.
+
+## Accessibility
+
+Recon Academy aims for WCAG AA on the dark / tier-themed palette.
+
+- **Visible focus**: every interactive element gets a `focus-visible:`
+  ring keyed off `var(--accent)`. Mouse clicks don't fire it; keyboard
+  focus does.
+- **Keyboard navigation**: TierMap, LessonCard, ChallengeCard, and the
+  toast renderer are all reachable via Tab. Multiple-choice options are
+  native `<input type="radio">` inside `<label>`, so arrow keys move
+  between options as the platform expects.
+- **Labels**: every text input is associated with an explicit `<label>`
+  (visible or `sr-only`), and every icon-only button declares
+  `aria-label`. Settings checkboxes use the toggle row's text.
+- **Reduced motion**: respected at two levels - the OS-level
+  `prefers-reduced-motion` media query AND an in-app `reduceMotion`
+  setting. Both are pulled into the same code path so animations stop
+  if either is set.
+- **Toasts**: rendered as `<button>` elements with `aria-live="polite"`,
+  individually dismissible by Enter/Space, all dismissible by Escape.
+
+## Roadmap (out of scope for v1)
+
+These are intentionally not in v1, listed so contributors don't waste a
+PR on them:
+
+- **Multiplayer / leaderboards.** Recon Academy is single-player. No
+  account, no server, no scoreboard.
+- **Cloud sync.** Progress lives in `localStorage`. Use the
+  Export / Import buttons to move it between devices.
+- **Custom user-authored lessons via UI.** Authoring still happens in
+  Markdown + frontmatter + the `hash-answer` CLI, then a build. There
+  is no in-app lesson editor.
+- **Live target integration.** Lessons embed sample command output so
+  they remain solvable offline and stable over time. Hooking into a
+  live `dig` / `curl` is intentionally out of scope.
+- **Mobile-first redesign.** The app is responsive but the primary
+  audience is at a real terminal on a real keyboard.
 
 ## How challenge answers are validated without exposing them
 
@@ -326,7 +426,7 @@ If you want a fresh start, clear the key in DevTools or use the in-app reset.
 
 ```bash
 npm install
-npm test           # 56 tests across engine and pages
+npm test           # 96 tests across engine, pages, and integration
 npm run lint       # tsc --noEmit
 npm run build      # produces dist/
 npm run preview    # serves dist/

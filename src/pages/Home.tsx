@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { Terminal } from '@/components/Terminal';
 import { TierMap } from '@/components/TierMap';
@@ -5,6 +6,7 @@ import { useProgress } from '@/hooks/useProgress';
 import { useTier } from '@/hooks/useTier';
 import { getAllLessons } from '@/lib/content';
 import { isLessonUnlocked } from '@/lib/unlocks';
+import { pickTip } from '@/data/tips';
 
 export function Home() {
   // Home has no specific tier - default to tier 1's accent.
@@ -12,6 +14,9 @@ export function Home() {
 
   const progress = useProgress();
   const all = getAllLessons();
+  // useMemo with an empty deps array picks one tip per mount (i.e., per
+  // page visit). Reloading the page picks a new one.
+  const tip = useMemo(() => pickTip(), []);
 
   // Pick "continue where you left off": the first regular lesson that is
   // unlocked but not yet completed.
@@ -80,6 +85,26 @@ export function Home() {
         />
       </section>
 
+      {/* Tip of the day */}
+      <section
+        className="panel p-4 flex items-start gap-3"
+        data-testid="tip-of-the-day"
+        aria-label="Tip of the day"
+      >
+        <span
+          className="text-2xl select-none leading-none mt-0.5"
+          aria-hidden
+        >
+          💡
+        </span>
+        <div>
+          <div className="text-xs uppercase tracking-widest text-[var(--accent)] mb-1">
+            Tip of the day
+          </div>
+          <p className="text-sm text-terminal-fg/90">{tip}</p>
+        </div>
+      </section>
+
       <section>
         <header className="mb-4">
           <h2 className="text-2xl font-bold">The four tiers</h2>
@@ -97,7 +122,8 @@ export function Home() {
           <div>
             <h3 className="text-base font-semibold">Run in progress</h3>
             <p className="text-sm text-terminal-dim">
-              {progress.completedLessons.length} lessons cleared · {progress.xp} xp banked
+              {progress.completedLessons.length} lessons cleared ·{' '}
+              {progress.xp} xp banked · {progress.streak.count} day streak
             </p>
           </div>
           {continueLesson && (

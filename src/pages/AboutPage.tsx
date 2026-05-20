@@ -65,6 +65,20 @@ export function AboutPage() {
         "It looked open" is not consent.
       </blockquote>
 
+      <h2>What NOT to do</h2>
+      <p>
+        These are non-negotiable, both inside this curriculum and outside it.
+        They mostly come down to <em>respect for consent and infrastructure</em>:
+      </p>
+      <ul>
+        <li><strong>No unauthorized targets.</strong> If a target is not on the list above or in a published scope, it is out of scope. Curiosity is not consent.</li>
+        <li><strong>No denial of service, ever.</strong> Volumetric scanning, brute-force loops, fork bombs, or anything that degrades availability is off-limits, even on systems you have permission to test, unless that permission explicitly covers DoS.</li>
+        <li><strong>No data exfiltration without explicit, written permission.</strong> Even on a target inside scope, pulling data out, archiving it, or sharing it is its own conversation that the program owner has to authorize first. "I had read access" is not the same as "I am allowed to keep a copy."</li>
+        <li><strong>No pivoting beyond scope.</strong> A foothold on one in-scope asset does not authorize you to chain into adjacent infrastructure.</li>
+        <li><strong>No social engineering of real people without consent.</strong> Phishing your colleagues, calling vendor support pretending to be someone, or impersonating staff is its own tier of activity that needs its own rules of engagement.</li>
+        <li><strong>No "I was just looking" once you find something serious.</strong> A real finding triggers responsible disclosure, not deeper exploration.</li>
+      </ul>
+
       <h2>How content is authored</h2>
       <p>
         Every lesson is a single Markdown file with a YAML frontmatter

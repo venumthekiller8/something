@@ -30,7 +30,7 @@ export function TierMap() {
 
         const className = `panel p-5 flex flex-col gap-2 transition-colors ${
           unlocked
-            ? 'hover:border-[var(--accent)] hover:shadow-glow cursor-pointer'
+            ? 'hover:border-[var(--accent)] hover:shadow-glow cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]'
             : 'opacity-50 cursor-not-allowed'
         }`;
         const style: React.CSSProperties | undefined = unlocked
@@ -64,13 +64,26 @@ export function TierMap() {
 
         if (unlocked) {
           return (
-            <Link key={t.id} to={`/tier/${t.id}`} className={className} style={style}>
+            <Link
+              key={t.id}
+              to={`/tier/${t.id}`}
+              className={className}
+              style={style}
+              aria-label={`Tier ${t.id}: ${t.name}. ${t.tagline}`}
+            >
               {inner}
             </Link>
           );
         }
         return (
-          <div key={t.id} aria-disabled className={className} style={style}>
+          <div
+            key={t.id}
+            aria-disabled
+            className={className}
+            style={style}
+            role="group"
+            aria-label={`Tier ${t.id}: ${t.name} (locked)`}
+          >
             {inner}
           </div>
         );

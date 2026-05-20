@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { checkAnswer, type Challenge } from '@/lib/validate';
 import { useProgress, progressActions } from '@/hooks/useProgress';
 import { pushToast } from '@/hooks/useToasts';
+import { playSuccess, playFailure } from '@/lib/audio';
 
 interface ChallengeCardProps {
   challenge: Challenge;
@@ -13,10 +14,17 @@ interface ChallengeCardProps {
 
 const HINT_COST = 5;
 
+function prefersReducedMotionOS(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
 export function ChallengeCard({ challenge, xp = 25, index }: ChallengeCardProps) {
   const progress = useProgress();
   const completedRecord = progress.completedChallenges[challenge.id];
   const completed = !!completedRecord;
+  const reduceMotion = progress.settings.reduceMotion || prefersReducedMotionOS();
+  const audioOn = progress.settings.audio;
 
   const [input, setInput] = useState('');
   const [attempts, setAttempts] = useState(completedRecord?.attempts ?? 0);
@@ -27,11 +35,18 @@ export function ChallengeCard({ challenge, xp = 25, index }: ChallengeCardProps)
   const [pulse, setPulse] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [xpFloat, setXpFloat] = useState<{ key: number; amount: number } | null>(null);
+  const xpFloatTimer = useRef<number | null>(null);
 
-  // For multi-choice we track the selected option label as the input.
   useEffect(() => {
-    if (completed) setInput(''); // clear the field when re-rendering after completion
+    if (completed) setInput('');
   }, [completed]);
+
+  useEffect(() => {
+    return () => {
+      if (xpFloatTimer.current) globalThis.clearTimeout(xpFloatTimer.current);
+    };
+  }, []);
 
   async function submit(value: string) {
     if (!value.trim() || busy || completed) return;
@@ -42,19 +57,37 @@ export function ChallengeCard({ challenge, xp = 25, index }: ChallengeCardProps)
     const nextAttempts = attempts + 1;
     setAttempts(nextAttempts);
     if (ok) {
-      setPulse(true);
       const awarded = progressActions.markChallengeComplete(challenge.id, xp, {
         attempts: nextAttempts,
         hintsUsed: hintsRevealed,
       });
-      if (awarded > 0) {
-        pushToast({ title: 'Challenge solved', body: `+${awarded} XP` });
+      if (audioOn && !reduceMotion) playSuccess();
+      if (!reduceMotion) {
+        setPulse(true);
+        if (awarded > 0) {
+          const key = Date.now();
+          setXpFloat({ key, amount: awarded });
+          if (xpFloatTimer.current) globalThis.clearTimeout(xpFloatTimer.current);
+          xpFloatTimer.current = globalThis.setTimeout(() => {
+            setXpFloat(null);
+          }, 1500) as unknown as number;
+        }
+        globalThis.setTimeout(() => setPulse(false), 800);
       }
-      setTimeout(() => setPulse(false), 800);
+      if (awarded > 0) {
+        pushToast({
+          title: 'Challenge solved',
+          body: `+${awarded} XP`,
+          variant: 'success',
+        });
+      }
     } else {
-      setShake(true);
+      if (audioOn && !reduceMotion) playFailure();
+      if (!reduceMotion) {
+        setShake(true);
+        globalThis.setTimeout(() => setShake(false), 400);
+      }
       setErrorMsg('That is not the answer. Try again.');
-      setTimeout(() => setShake(false), 400);
     }
   }
 
@@ -69,11 +102,19 @@ export function ChallengeCard({ challenge, xp = 25, index }: ChallengeCardProps)
 
   return (
     <section
-      className={`panel p-4 ${shake ? 'shake' : ''} ${pulse ? 'pulse-success' : ''}`}
+      className={`panel p-4 relative ${shake ? 'shake' : ''} ${pulse ? 'pulse-success' : ''}`}
       aria-labelledby={`${challenge.id}-title`}
     >
+      {xpFloat && (
+        <span key={xpFloat.key} className="xp-float" aria-hidden>
+          +{xpFloat.amount} xp
+        </span>
+      )}
       <header className="flex items-baseline justify-between gap-2 mb-2">
-        <h3 id={`${challenge.id}-title`} className="text-sm uppercase tracking-widest text-[var(--accent)]">
+        <h3
+          id={`${challenge.id}-title`}
+          className="text-sm uppercase tracking-widest text-[var(--accent)]"
+        >
           {headerLabel}
         </h3>
         <div className="flex items-center gap-2 text-xs text-terminal-dim">
@@ -87,7 +128,6 @@ export function ChallengeCard({ challenge, xp = 25, index }: ChallengeCardProps)
       </header>
 
       <div className="prose-recon mb-3 text-sm">
-        {/* Render the prompt using a tiny inline markdown surface (just paragraphs and code) */}
         <PromptRender text={challenge.prompt} />
       </div>
 
@@ -145,13 +185,11 @@ export function ChallengeCard({ challenge, xp = 25, index }: ChallengeCardProps)
 }
 
 function PromptRender({ text }: { text: string }) {
-  // Split on triple-backtick blocks for code rendering, leave the rest as paragraphs.
   const parts = text.split(/```([\s\S]*?)```/g);
   return (
     <>
       {parts.map((part, i) => {
         if (i % 2 === 1) {
-          // It's a code block. The first line may be a language hint we can ignore.
           const body = part.replace(/^[a-zA-Z0-9_-]+\n/, '');
           return (
             <pre
@@ -190,7 +228,7 @@ function ChallengeInput({ challenge, value, onChange, onSubmit, disabled }: Inpu
         {(challenge.options ?? []).map((opt, i) => (
           <label
             key={i}
-            className={`flex items-center gap-2 p-2 rounded border border-terminal-line cursor-pointer hover:border-[var(--accent)] ${
+            className={`flex items-center gap-2 p-2 rounded border border-terminal-line cursor-pointer hover:border-[var(--accent)] focus-within:border-[var(--accent)] ${
               value === opt ? 'border-[var(--accent)] accent-bg-dim' : ''
             }`}
           >
@@ -217,11 +255,11 @@ function ChallengeInput({ challenge, value, onChange, onSubmit, disabled }: Inpu
     );
   }
 
-  // Text-style inputs (short_answer, token_extraction, command_completion)
   const placeholder =
     challenge.type === 'command_completion'
       ? 'fill in the blank'
       : 'type your answer';
+  const inputId = `${challenge.id}-input`;
   return (
     <form
       onSubmit={(e) => {
@@ -230,8 +268,12 @@ function ChallengeInput({ challenge, value, onChange, onSubmit, disabled }: Inpu
       }}
       className="flex gap-2"
     >
-      <span className="self-center text-[var(--accent)] font-bold">$</span>
+      <label htmlFor={inputId} className="sr-only">
+        Answer for {challenge.prompt}
+      </label>
+      <span className="self-center text-[var(--accent)] font-bold" aria-hidden>$</span>
       <input
+        id={inputId}
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -241,6 +283,7 @@ function ChallengeInput({ challenge, value, onChange, onSubmit, disabled }: Inpu
         autoCorrect="off"
         autoCapitalize="off"
         spellCheck={false}
+        aria-label={`Answer input for ${challenge.id}`}
         className="flex-1 px-3 py-2 rounded bg-black/40 border border-terminal-line focus:border-[var(--accent)] outline-none text-sm font-mono"
       />
       <button type="submit" className="btn-primary" disabled={!value.trim() || disabled}>

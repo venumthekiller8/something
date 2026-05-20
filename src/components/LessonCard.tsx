@@ -41,10 +41,18 @@ export function LessonCard({ lesson, unlocked, completed, lockReason }: LessonCa
   );
 
   if (!unlocked) {
-    return <div aria-disabled className="block">{inner}</div>;
+    return (
+      <div aria-disabled className="block" role="group" aria-label={`${lesson.title} (locked)`}>
+        {inner}
+      </div>
+    );
   }
   return (
-    <Link to={`/lesson/${lesson.id}`} className="block">
+    <Link
+      to={`/lesson/${lesson.id}`}
+      className="block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-lg"
+      aria-label={`Open lesson: ${lesson.title}`}
+    >
       {inner}
     </Link>
   );
