@@ -92,12 +92,23 @@ export function clearIntegrations(): void {
 /**
  * Best-effort schema migration. For v1 we accept v1 payloads as-is and
  * reset anything older or unrecognized. Future versions add cases here.
+ *
+ * Logs a `console.warn` on schemaVersion mismatch so a future v2 release
+ * regression doesn't silently wipe a learner's data without an audible
+ * signal in dev tools and bug reports.
  */
 function migrate(raw: unknown): Progress {
   const fallback = defaultProgress();
   if (!raw || typeof raw !== 'object') return fallback;
   const obj = raw as Partial<Progress> & { schemaVersion?: number };
-  if (obj.schemaVersion !== SCHEMA_VERSION) return fallback;
+  if (obj.schemaVersion !== SCHEMA_VERSION) {
+    console.warn(
+      `[recon-academy] progress migrate: dropping payload with schemaVersion=${String(
+        obj.schemaVersion,
+      )} (expected ${SCHEMA_VERSION}). Resetting to defaults.`,
+    );
+    return fallback;
+  }
   return {
     schemaVersion: SCHEMA_VERSION,
     completedLessons: Array.isArray(obj.completedLessons) ? [...obj.completedLessons] : [],
@@ -125,6 +136,12 @@ function migrate(raw: unknown): Progress {
  * Validate an arbitrary value as a Progress record. Used by the import-
  * progress feature on ProfilePage. Returns the parsed Progress on success
  * or a string error message on failure.
+ *
+ * In addition to the schemaVersion + top-level shape gates, this also
+ * spot-checks the per-record fields that drive the timestamp-sensitive
+ * achievement predicates (`speedrunner`, `no-wrong-answers`). Rejecting
+ * malformed records here keeps a forged or corrupt import from feeding
+ * unreal numbers into achievement evaluation.
  */
 export function parseProgressJson(input: unknown): Progress | { error: string } {
   if (!input || typeof input !== 'object') {
@@ -137,11 +154,84 @@ export function parseProgressJson(input: unknown): Progress | { error: string } 
   if (!Array.isArray(obj.completedLessons)) {
     return { error: 'completedLessons must be an array' };
   }
+  if (obj.completedLessons.some((id) => typeof id !== 'string')) {
+    return { error: 'completedLessons must be an array of strings' };
+  }
   if (!obj.completedChallenges || typeof obj.completedChallenges !== 'object') {
     return { error: 'completedChallenges must be an object' };
   }
+  for (const [cid, rec] of Object.entries(obj.completedChallenges)) {
+    if (!rec || typeof rec !== 'object') {
+      return { error: `completedChallenges["${cid}"] must be an object` };
+    }
+    const r = rec as Partial<ChallengeRecord>;
+    if (
+      typeof r.attempts !== 'number' ||
+      !Number.isInteger(r.attempts) ||
+      r.attempts < 1
+    ) {
+      return {
+        error: `completedChallenges["${cid}"].attempts must be an integer >= 1`,
+      };
+    }
+    if (
+      typeof r.hintsUsed !== 'number' ||
+      !Number.isInteger(r.hintsUsed) ||
+      r.hintsUsed < 0
+    ) {
+      return {
+        error: `completedChallenges["${cid}"].hintsUsed must be an integer >= 0`,
+      };
+    }
+    if (typeof r.completedAt !== 'number' || !Number.isFinite(r.completedAt)) {
+      return {
+        error: `completedChallenges["${cid}"].completedAt must be a finite number (ms epoch)`,
+      };
+    }
+  }
   if (typeof obj.xp !== 'number' || obj.xp < 0) {
     return { error: 'xp must be a non-negative number' };
+  }
+  if (obj.achievements !== undefined && !Array.isArray(obj.achievements)) {
+    return { error: 'achievements must be an array' };
+  }
+  if (
+    obj.achievements &&
+    obj.achievements.some((id) => typeof id !== 'string')
+  ) {
+    return { error: 'achievements must be an array of strings' };
+  }
+  if (obj.streak !== undefined) {
+    if (!obj.streak || typeof obj.streak !== 'object') {
+      return { error: 'streak must be an object' };
+    }
+    const s = obj.streak as Partial<Streak>;
+    if (
+      s.lastDay !== null &&
+      s.lastDay !== undefined &&
+      typeof s.lastDay !== 'string'
+    ) {
+      return { error: 'streak.lastDay must be a string or null' };
+    }
+    if (
+      s.count !== undefined &&
+      (typeof s.count !== 'number' || !Number.isInteger(s.count) || s.count < 0)
+    ) {
+      return { error: 'streak.count must be a non-negative integer' };
+    }
+    if (
+      s.longest !== undefined &&
+      (typeof s.longest !== 'number' ||
+        !Number.isInteger(s.longest) ||
+        s.longest < 0)
+    ) {
+      return { error: 'streak.longest must be a non-negative integer' };
+    }
+  }
+  if (obj.settings !== undefined) {
+    if (!obj.settings || typeof obj.settings !== 'object') {
+      return { error: 'settings must be an object' };
+    }
   }
   return migrate(obj);
 }
@@ -158,7 +248,19 @@ class ProgressStore {
     try {
       const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
       if (raw) {
-        this.state = migrate(JSON.parse(raw));
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw);
+        } catch (err) {
+          console.warn(
+            `[recon-academy] progress load: failed to parse stored JSON, resetting to defaults.`,
+            err,
+          );
+          this.state = defaultProgress();
+          this.loaded = true;
+          return this.state;
+        }
+        this.state = migrate(parsed);
       } else {
         this.state = defaultProgress();
       }
@@ -199,6 +301,10 @@ class ProgressStore {
    * Mark a challenge as completed. Idempotent: completing again preserves
    * the original completedAt timestamp and only bumps attempts/hintsUsed.
    * Returns the awarded XP delta (0 if it was already complete).
+   *
+   * Achievement evaluation is folded into the same save so a single
+   * mutation produces exactly one localStorage write and one subscriber
+   * emit, even when it unlocks new achievements.
    */
   markChallengeComplete(
     challengeId: string,
@@ -219,29 +325,51 @@ class ProgressStore {
     const beforeLevel = this.state.level;
     const xp = this.state.xp + delta;
     const afterLevel = levelForXp(xp);
-    this.save({
+    const nextDraft: Progress = {
       ...this.state,
       completedChallenges,
       xp,
       level: afterLevel,
       streak: this.touchStreak(),
-    });
+    };
+    const newAchievements = this.computeNewAchievementsAgainst(nextDraft);
+    const next: Progress = newAchievements.length
+      ? { ...nextDraft, achievements: [...nextDraft.achievements, ...newAchievements] }
+      : nextDraft;
+    this.save(next);
     if (afterLevel > beforeLevel) this.fireLevelUps(beforeLevel, afterLevel);
-    this.runAchievementHooks();
+    this.fireAchievementUnlocks(newAchievements);
     return delta;
   }
 
-  /** Mark a lesson as completed. Idempotent. */
-  markLessonComplete(lessonId: string): boolean {
+  /**
+   * Mark a lesson as completed and award its bulk XP atomically.
+   * Idempotent: re-marking a completed lesson is a no-op (does NOT
+   * re-award XP). Returns the actual XP delta awarded (0 on idempotent
+   * re-mark, `xp` on first completion).
+   */
+  markLessonComplete(lessonId: string, xp = 0): number {
     if (!this.loaded) this.load();
-    if (this.state.completedLessons.includes(lessonId)) return false;
-    this.save({
+    if (this.state.completedLessons.includes(lessonId)) return 0;
+    const delta = Math.max(0, xp | 0);
+    const beforeLevel = this.state.level;
+    const nextXp = this.state.xp + delta;
+    const afterLevel = levelForXp(nextXp);
+    const nextDraft: Progress = {
       ...this.state,
       completedLessons: [...this.state.completedLessons, lessonId],
+      xp: nextXp,
+      level: afterLevel,
       streak: this.touchStreak(),
-    });
-    this.runAchievementHooks();
-    return true;
+    };
+    const newAchievements = this.computeNewAchievementsAgainst(nextDraft);
+    const next: Progress = newAchievements.length
+      ? { ...nextDraft, achievements: [...nextDraft.achievements, ...newAchievements] }
+      : nextDraft;
+    this.save(next);
+    if (afterLevel > beforeLevel) this.fireLevelUps(beforeLevel, afterLevel);
+    this.fireAchievementUnlocks(newAchievements);
+    return delta;
   }
 
   /** Add raw XP. Cannot drive XP below zero. Fires level-up hooks. */
@@ -287,11 +415,19 @@ class ProgressStore {
 
   /**
    * Replace the entire progress object (used by the Import button on
-   * ProfilePage). Skips integration hooks - the imported state is
-   * authoritative as-is.
+   * ProfilePage). Re-runs achievement evaluation against the imported
+   * state so a user importing older state into a build with a newer
+   * achievement catalog sees any newly-eligible badges immediately,
+   * rather than waiting for their next mutation. Predicates are pure,
+   * so re-evaluation is safe and idempotent.
    */
   importProgress(next: Progress): void {
-    this.save(next);
+    const newAchievements = this.computeNewAchievementsAgainst(next);
+    const merged: Progress = newAchievements.length
+      ? { ...next, achievements: [...next.achievements, ...newAchievements] }
+      : next;
+    this.save(merged);
+    this.fireAchievementUnlocks(newAchievements);
   }
 
   resetAll(): void {
@@ -325,24 +461,31 @@ class ProgressStore {
   }
 
   /**
-   * Re-evaluate every achievement predicate via the integration hook.
-   * Newly-unlocked ids are appended to `progress.achievements` (in order)
-   * and `onAchievementUnlocked` is fired once per id.
+   * Compute the achievement ids that should be appended to the given
+   * progress state, given the integration's evaluate hook. Pure:
+   * returns the delta only, does not save or emit. Used by the
+   * mutation methods to fold achievement evaluation into a single save
+   * and by `importProgress` to refresh a freshly-imported snapshot
+   * against the current achievement catalog.
    */
-  private runAchievementHooks(): void {
+  private computeNewAchievementsAgainst(candidate: Progress): string[] {
     const evalFn = integrations.evaluateAchievements;
-    if (!evalFn) return;
-    const desired = evalFn(this.state);
-    const current = new Set(this.state.achievements);
-    const newly = desired.filter((id) => !current.has(id));
-    if (newly.length === 0) return;
-    this.save({
-      ...this.state,
-      achievements: [...this.state.achievements, ...newly],
-    });
-    for (const id of newly) {
-      integrations.onAchievementUnlocked?.(id, this.state);
-    }
+    if (!evalFn) return [];
+    const desired = evalFn(candidate);
+    const current = new Set(candidate.achievements);
+    return desired.filter((id) => !current.has(id));
+  }
+
+  /**
+   * Fire the `onAchievementUnlocked` integration hook once per newly-
+   * unlocked id. Caller is responsible for having already persisted the
+   * new ids into `progress.achievements`.
+   */
+  private fireAchievementUnlocks(ids: string[]): void {
+    if (ids.length === 0) return;
+    const cb = integrations.onAchievementUnlocked;
+    if (!cb) return;
+    for (const id of ids) cb(id, this.state);
   }
 }
 

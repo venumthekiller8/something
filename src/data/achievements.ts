@@ -178,6 +178,10 @@ export function getAchievement(id: string): Achievement | undefined {
 /**
  * Evaluate every achievement predicate against the current progress.
  * Returns the ordered list of achievement ids that should be unlocked.
+ *
+ * Predicates are exception-guarded so a misbehaving entry never crashes
+ * the store, but the failure is surfaced via `console.error` so it is
+ * debuggable in dev rather than silently swallowed.
  */
 export function evaluateAchievements(
   progress: Progress,
@@ -187,8 +191,11 @@ export function evaluateAchievements(
   for (const a of ACHIEVEMENTS) {
     try {
       if (a.predicate(progress, allLessons)) out.push(a.id);
-    } catch {
-      // Defensive: a misbehaving predicate must not crash the store.
+    } catch (err) {
+      console.error(
+        `[recon-academy] achievement predicate "${a.id}" threw; skipping.`,
+        err,
+      );
     }
   }
   return out;

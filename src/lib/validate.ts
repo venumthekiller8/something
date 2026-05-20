@@ -6,6 +6,15 @@ export type ChallengeType =
   | 'token_extraction'
   | 'command_completion';
 
+export interface NormalizeOptions {
+  /** Default false. When true, casing is preserved. */
+  caseSensitive?: boolean;
+  /** Default true. Collapse runs of whitespace into a single space. */
+  collapseWhitespace?: boolean;
+  /** Default false. Remove ASCII punctuation before hashing. */
+  stripPunctuation?: boolean;
+}
+
 export interface Challenge {
   id: string;
   type: ChallengeType;
@@ -20,15 +29,13 @@ export interface Challenge {
   hints?: string[];
   /** For command_completion: the partial command shown to the learner. */
   scaffold?: string;
-}
-
-export interface NormalizeOptions {
-  /** Default false. When true, casing is preserved. */
-  caseSensitive?: boolean;
-  /** Default true. Collapse runs of whitespace into a single space. */
-  collapseWhitespace?: boolean;
-  /** Default false. Remove ASCII punctuation before hashing. */
-  stripPunctuation?: boolean;
+  /**
+   * Optional per-challenge normalization overrides. Authors who minted
+   * the answer hash with `scripts/hash-answer.mjs --case-sensitive` (or
+   * any other non-default flag) MUST declare the matching options here
+   * so the runtime hashes the learner's input under the same rules.
+   */
+  normalize?: NormalizeOptions;
 }
 
 const PUNCT_RE = /[.,;:!?'"`()\[\]{}<>]/g;
@@ -56,13 +63,20 @@ export function normalizeAnswer(
  * the challenge's primary answer_hash plus any accept_alts. Returns true on
  * a match, false otherwise. Never throws on an empty or whitespace-only
  * input - just returns false.
+ *
+ * If `opts` is omitted, falls back to `challenge.normalize` (the per-
+ * challenge frontmatter overrides), then to the canonical defaults. This
+ * keeps the CLI (`scripts/hash-answer.mjs`) and the runtime in lockstep:
+ * a hash minted with `--case-sensitive` is matched against input
+ * normalized with `caseSensitive: true`.
  */
 export async function checkAnswer(
   input: string,
   challenge: Challenge,
   opts?: NormalizeOptions,
 ): Promise<boolean> {
-  const normalized = normalizeAnswer(input, opts);
+  const effective = opts ?? challenge.normalize;
+  const normalized = normalizeAnswer(input, effective);
   if (!normalized) return false;
   const userHash = await sha256Hex(normalized);
   if (userHash === challenge.answer_hash.toLowerCase()) return true;

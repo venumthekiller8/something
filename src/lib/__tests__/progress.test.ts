@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   progressStore,
   defaultProgress,
@@ -50,10 +50,22 @@ describe('progressStore', () => {
     expect(progressStore.get().completedChallenges['c1'].hintsUsed).toBe(3);
   });
 
-  it('markLessonComplete is idempotent', () => {
-    expect(progressStore.markLessonComplete('t1-l01')).toBe(true);
-    expect(progressStore.markLessonComplete('t1-l01')).toBe(false);
+  it('markLessonComplete is idempotent and awards XP atomically on first call only', () => {
+    // First call awards the lesson XP and returns the delta.
+    expect(progressStore.markLessonComplete('t1-l01', 50)).toBe(50);
+    expect(progressStore.get().completedLessons).toEqual(['t1-l01']);
+    expect(progressStore.get().xp).toBe(50);
+    // Second call is a no-op: returns 0, does not double-award XP, does
+    // not duplicate the lesson id in completedLessons.
+    expect(progressStore.markLessonComplete('t1-l01', 50)).toBe(0);
     expect(progressStore.get().completedLessons.length).toBe(1);
+    expect(progressStore.get().xp).toBe(50);
+  });
+
+  it('markLessonComplete with no xp argument is a pure completion mark', () => {
+    expect(progressStore.markLessonComplete('t1-l02')).toBe(0);
+    expect(progressStore.get().completedLessons).toEqual(['t1-l02']);
+    expect(progressStore.get().xp).toBe(0);
   });
 
   it('addXp drives level and never goes below 0', () => {
@@ -73,18 +85,31 @@ describe('progressStore', () => {
   });
 
   it('resets to defaults on schema version mismatch', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     globalThis.localStorage?.setItem(
       STORAGE_KEY,
       JSON.stringify({ schemaVersion: 999, xp: 99999 }),
     );
     progressStore.load();
     expect(progressStore.get()).toEqual(defaultProgress());
+    // Migration MUST log the schemaVersion drop so a v2 release
+    // regression is visible in dev tools and bug reports.
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('schemaVersion=999'),
+    );
+    warnSpy.mockRestore();
   });
 
   it('survives a malformed payload without crashing', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     globalThis.localStorage?.setItem(STORAGE_KEY, '{not json');
     progressStore.load();
     expect(progressStore.get().xp).toBe(0);
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('failed to parse stored JSON'),
+      expect.anything(),
+    );
+    warnSpy.mockRestore();
   });
 
   it('notifies subscribers on save', () => {

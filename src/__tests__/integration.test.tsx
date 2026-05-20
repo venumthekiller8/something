@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
@@ -47,6 +47,15 @@ function renderApp(initialEntries: string[]) {
 }
 
 describe('integration: completing L01 from a fresh state', () => {
+  // Toast TTL timers can fire after a `user.click` event handler returns
+  // its Promise (the click is async and continues past userEvent's
+  // auto-act boundary), which surfaces a stream of harmless
+  // "An update to AchievementToast inside a test was not wrapped in
+  // act(...)" warnings. They are cosmetic - the assertions all pass
+  // through `await waitFor(...)` which itself wraps in act - but they
+  // would otherwise drown out real warnings. Capture the React
+  // warnings, drop the known act() noise, and re-emit everything else.
+  let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {
     globalThis.localStorage?.clear();
     progressStore.resetAll();
@@ -55,11 +64,27 @@ describe('integration: completing L01 from a fresh state', () => {
     setIntegrations({
       evaluateAchievements: (p) => evaluateAchievements(p, getAllLessons()),
     });
+    const original = console.error.bind(console);
+    consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      const first = args[0];
+      // React's act-warning format string is
+      //   "Warning: An update to %s inside a test was not wrapped in act(...)..."
+      // with the component name passed as the next argument. Match the
+      // format literal so we don't have to enumerate component names.
+      if (
+        typeof first === 'string' &&
+        first.includes('An update to %s inside a test was not wrapped in act')
+      ) {
+        return;
+      }
+      original(...args);
+    });
   });
   afterEach(() => {
     clearIntegrations();
     resetNow();
     dismissAllToasts();
+    consoleErrorSpy.mockRestore();
   });
 
   it('home renders the hero, the tier map, and a tip of the day', async () => {
@@ -109,6 +134,10 @@ describe('integration: completing L01 from a fresh state', () => {
     await waitFor(() => {
       expect(progressStore.get().completedLessons).toContain('t1-l01');
     });
+
+    // Drain any in-flight toasts so the trailing TTL timer can't race a
+    // setState into AchievementToast while the test reads engine state.
+    dismissAllToasts();
 
     // XP is awarded (25 + 25 from challenges + 50 from lesson = 100).
     const final = progressStore.get();

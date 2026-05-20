@@ -31,12 +31,16 @@ export function LessonPage() {
     if (!lesson) return;
     if (!allChallengesDone) return;
     if (progress.completedLessons.includes(lesson.id)) return;
-    progressActions.markLessonComplete(lesson.id);
-    progressActions.addXp(lesson.xp);
-    pushToast({
-      title: 'Lesson complete',
-      body: `${lesson.title} · +${lesson.xp} XP`,
-    });
+    // Engine awards lesson XP atomically with the completion mark, so
+    // a re-fire of this effect can never double-award XP - the engine
+    // returns 0 on the second call.
+    const awarded = progressActions.markLessonComplete(lesson.id, lesson.xp);
+    if (awarded > 0) {
+      pushToast({
+        title: 'Lesson complete',
+        body: `${lesson.title} · +${awarded} XP`,
+      });
+    }
   }, [lesson, allChallengesDone, progress.completedLessons]);
 
   if (!lessonId) return <Navigate to="/" replace />;

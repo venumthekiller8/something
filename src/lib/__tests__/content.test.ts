@@ -6,7 +6,10 @@ import {
   getBoss,
   getCapstone,
   TIERS,
+  _parseChallengeForTest,
 } from '../content';
+import { checkAnswer } from '../validate';
+import { sha256Hex } from '../hash';
 import { hasAllCheatSheets, getCheatSheet } from '@/data/cheatsheets';
 
 describe('content registry', () => {
@@ -131,5 +134,76 @@ describe('curriculum coverage (FEAT-002)', () => {
         }
       }
     }
+  });
+});
+
+describe('challenge frontmatter normalization round-trip', () => {
+  it('parses normalize: { caseSensitive: true } and the runtime matches a CLI-minted hash', async () => {
+    // Same hash the author would produce by running:
+    //   node scripts/hash-answer.mjs --answer "FooBar" --case-sensitive
+    const hash = await sha256Hex('FooBar');
+    const challenge = _parseChallengeForTest({
+      id: 'rt-cs',
+      type: 'short_answer',
+      prompt: 'p',
+      answer_hash: hash,
+      normalize: { caseSensitive: true },
+    });
+    expect(challenge.normalize).toEqual({ caseSensitive: true });
+    // The lesson loader does NOT pass opts to checkAnswer (ChallengeCard
+    // just calls `checkAnswer(value, challenge)`); the runtime must pick
+    // up `challenge.normalize` instead of the canonical defaults.
+    expect(await checkAnswer('FooBar', challenge)).toBe(true);
+    expect(await checkAnswer('foobar', challenge)).toBe(false);
+  });
+
+  it('parses normalize: { stripPunctuation: true } and matches a punctuation-stripped CLI hash', async () => {
+    const hash = await sha256Hex('hello world');
+    const challenge = _parseChallengeForTest({
+      id: 'rt-sp',
+      type: 'short_answer',
+      prompt: 'p',
+      answer_hash: hash,
+      normalize: { stripPunctuation: true },
+    });
+    expect(await checkAnswer('Hello, "World"!', challenge)).toBe(true);
+  });
+
+  it('parses normalize: { collapseWhitespace: false } and matches a CLI hash with raw whitespace', async () => {
+    const hash = await sha256Hex('a  b\tc');
+    const challenge = _parseChallengeForTest({
+      id: 'rt-cw',
+      type: 'short_answer',
+      prompt: 'p',
+      answer_hash: hash,
+      normalize: { collapseWhitespace: false },
+    });
+    expect(await checkAnswer('a  b\tc', challenge)).toBe(true);
+    // Default-normalized input ("a b c") would NOT match the raw-whitespace hash.
+    expect(await checkAnswer('a b c', challenge)).toBe(false);
+  });
+
+  it('rejects unknown normalize flags', () => {
+    expect(() =>
+      _parseChallengeForTest({
+        id: 'rt-bad',
+        type: 'short_answer',
+        prompt: 'p',
+        answer_hash: 'a'.repeat(64),
+        normalize: { sortLines: true },
+      }),
+    ).toThrow(/unknown flag/);
+  });
+
+  it('rejects non-boolean normalize values', () => {
+    expect(() =>
+      _parseChallengeForTest({
+        id: 'rt-bad2',
+        type: 'short_answer',
+        prompt: 'p',
+        answer_hash: 'a'.repeat(64),
+        normalize: { caseSensitive: 'yes' },
+      }),
+    ).toThrow(/must be a boolean/);
   });
 });

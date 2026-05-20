@@ -303,13 +303,40 @@ normalization and compares.
 
 `trim` then `lowercase` then `collapse internal whitespace`.
 
-Optional flags (per challenge or per call):
+### Per-challenge overrides
 
-| Flag                         | Effect                             |
-|------------------------------|------------------------------------|
-| `caseSensitive`              | Preserve casing                    |
-| `collapseWhitespace: false`  | Keep internal whitespace as-is     |
-| `stripPunctuation`           | Remove ASCII punctuation           |
+Authors who minted an answer with non-default normalization MUST declare
+the matching flags in the challenge's frontmatter. Otherwise the runtime
+will hash the learner's input under the canonical defaults and the hash
+will never match. The `normalize:` block accepts the same three flags
+the CLI exposes:
+
+```yaml
+challenges:
+  - id: t1-l03-c1
+    type: short_answer
+    prompt: "Type the registrar field exactly as it appears."
+    answer_hash: "<sha256-hex from --case-sensitive run>"
+    normalize:
+      caseSensitive: true
+```
+
+| Flag                         | Effect                             | CLI flag                       |
+|------------------------------|------------------------------------|--------------------------------|
+| `caseSensitive: true`        | Preserve casing                    | `--case-sensitive`             |
+| `collapseWhitespace: false`  | Keep internal whitespace as-is     | `--no-collapse-whitespace`     |
+| `stripPunctuation: true`     | Remove ASCII punctuation           | `--strip-punctuation`          |
+
+The frontmatter parser rejects unknown flags and non-boolean values, so
+a typo fails the build (and the `content.test.ts` round-trip test) loudly
+rather than silently failing every learner attempt.
+
+### Programmatic overrides
+
+`checkAnswer(input, challenge, opts?)` also accepts an explicit
+`opts` argument that overrides `challenge.normalize`. This is intended
+for tooling and tests; the production lesson runner relies on the
+frontmatter declaration so authors have one source of truth.
 
 ### Multiple acceptable answers
 

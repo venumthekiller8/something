@@ -96,4 +96,44 @@ describe('checkAnswer', () => {
     expect(await checkAnswer('foobar', c2, { caseSensitive: true })).toBe(false);
     expect(await checkAnswer('FooBar', c2, { caseSensitive: true })).toBe(true);
   });
+
+  it('falls back to challenge.normalize when no opts are passed', async () => {
+    // Author minted the hash with `--case-sensitive` and declared the
+    // matching frontmatter override. ChallengeCard calls checkAnswer
+    // without opts, so the runtime must pick up challenge.normalize.
+    const c: Challenge = {
+      id: 'cs',
+      type: 'short_answer',
+      prompt: 'p',
+      answer_hash: await sha256Hex('FooBar'),
+      normalize: { caseSensitive: true },
+    };
+    expect(await checkAnswer('FooBar', c)).toBe(true);
+    expect(await checkAnswer('foobar', c)).toBe(false);
+  });
+
+  it('falls back to challenge.normalize for stripPunctuation', async () => {
+    const c: Challenge = {
+      id: 'sp',
+      type: 'short_answer',
+      prompt: 'p',
+      answer_hash: await sha256Hex('hello world'),
+      normalize: { stripPunctuation: true },
+    };
+    expect(await checkAnswer('Hello, "World"!', c)).toBe(true);
+  });
+
+  it('explicit opts override challenge.normalize', async () => {
+    const c: Challenge = {
+      id: 'override',
+      type: 'short_answer',
+      prompt: 'p',
+      answer_hash: await sha256Hex('FooBar'),
+      normalize: { caseSensitive: true },
+    };
+    // Explicit opts win even though challenge wants case-sensitive.
+    expect(await checkAnswer('foobar', c, { caseSensitive: false })).toBe(false);
+    // ...because the canonical hash is of "FooBar", not "foobar".
+    expect(await checkAnswer('FooBar', c, { caseSensitive: true })).toBe(true);
+  });
 });

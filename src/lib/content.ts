@@ -1,5 +1,5 @@
 import matter from 'gray-matter';
-import type { Challenge, ChallengeType } from './validate';
+import type { Challenge, ChallengeType, NormalizeOptions } from './validate';
 
 export type TierId = 1 | 2 | 3 | 4;
 export type LessonKind = 'lesson' | 'boss' | 'capstone';
@@ -93,6 +93,15 @@ function parseChallenges(raw: unknown, lessonId: string): Challenge[] {
   return raw.map((c, idx) => parseChallenge(c, `${lessonId}.challenges[${idx}]`));
 }
 
+/**
+ * @internal Exported for tests so the CLI/runtime normalization plumbing
+ * can be round-tripped end-to-end. Production code should not call this -
+ * it goes through `parseLesson` via the eager `?raw` glob below.
+ */
+export function _parseChallengeForTest(raw: unknown, ctx = 'test'): Challenge {
+  return parseChallenge(raw, ctx);
+}
+
 function parseChallenge(raw: unknown, ctx: string): Challenge {
   if (!raw || typeof raw !== 'object') {
     throw new Error(`${ctx}: challenge must be an object`);
@@ -120,8 +129,37 @@ function parseChallenge(raw: unknown, ctx: string): Challenge {
   }
   if (Array.isArray(c.hints)) out.hints = c.hints.map((h) => String(h));
   if (typeof c.scaffold === 'string') out.scaffold = c.scaffold;
+  if (c.normalize !== undefined) {
+    out.normalize = parseNormalizeOptions(c.normalize, `${ctx}.normalize`);
+  }
   if (type === 'multiple_choice' && (!out.options || out.options.length < 2)) {
     throw new Error(`${ctx}: multiple_choice challenges need >= 2 options`);
+  }
+  return out;
+}
+
+const NORMALIZE_KEYS = new Set([
+  'caseSensitive',
+  'collapseWhitespace',
+  'stripPunctuation',
+]);
+
+function parseNormalizeOptions(raw: unknown, ctx: string): NormalizeOptions {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`${ctx}: must be an object of normalize flags`);
+  }
+  const obj = raw as Record<string, unknown>;
+  const out: NormalizeOptions = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (!NORMALIZE_KEYS.has(k)) {
+      throw new Error(
+        `${ctx}.${k}: unknown flag (allowed: caseSensitive, collapseWhitespace, stripPunctuation)`,
+      );
+    }
+    if (typeof v !== 'boolean') {
+      throw new Error(`${ctx}.${k}: must be a boolean`);
+    }
+    (out as Record<string, boolean>)[k] = v;
   }
   return out;
 }

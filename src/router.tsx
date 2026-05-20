@@ -1,11 +1,36 @@
+import { Suspense, lazy } from 'react';
 import { createHashRouter } from 'react-router-dom';
 import { Layout } from '@/components/Layout';
 import { Home } from '@/pages/Home';
 import { TierPage } from '@/pages/TierPage';
-import { LessonPage } from '@/pages/LessonPage';
-import { ProfilePage } from '@/pages/ProfilePage';
-import { AboutPage } from '@/pages/AboutPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
+
+// Route-level code splitting. The lesson, profile, and about routes pull
+// in `react-markdown`, `remark-gfm`, and Prism (with four language
+// grammars), so deferring them out of the entry chunk dramatically
+// shrinks the cost of the first paint. Home and TierPage stay eagerly
+// imported because they are the most likely first-paint targets.
+const LessonPage = lazy(() =>
+  import('@/pages/LessonPage').then((m) => ({ default: m.LessonPage })),
+);
+const ProfilePage = lazy(() =>
+  import('@/pages/ProfilePage').then((m) => ({ default: m.ProfilePage })),
+);
+const AboutPage = lazy(() =>
+  import('@/pages/AboutPage').then((m) => ({ default: m.AboutPage })),
+);
+
+function PageFallback() {
+  return (
+    <div className="panel p-6 max-w-xl mx-auto text-center text-terminal-dim text-sm">
+      loading…
+    </div>
+  );
+}
+
+function lazyRoute(node: React.ReactNode): React.ReactElement {
+  return <Suspense fallback={<PageFallback />}>{node}</Suspense>;
+}
 
 /**
  * HashRouter is intentional. The site is a static export with no server
@@ -20,9 +45,9 @@ export const router = createHashRouter([
     children: [
       { index: true, element: <Home /> },
       { path: 'tier/:tierId', element: <TierPage /> },
-      { path: 'lesson/:lessonId', element: <LessonPage /> },
-      { path: 'profile', element: <ProfilePage /> },
-      { path: 'about', element: <AboutPage /> },
+      { path: 'lesson/:lessonId', element: lazyRoute(<LessonPage />) },
+      { path: 'profile', element: lazyRoute(<ProfilePage />) },
+      { path: 'about', element: lazyRoute(<AboutPage />) },
       { path: '*', element: <NotFoundPage /> },
     ],
   },
