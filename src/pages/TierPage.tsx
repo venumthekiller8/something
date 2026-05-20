@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useParams, Link, Navigate } from 'react-router-dom';
 import {
   TIERS,
@@ -18,12 +19,20 @@ import { useTier } from '@/hooks/useTier';
 import { LessonCard } from '@/components/LessonCard';
 import { LockBadge } from '@/components/LockBadge';
 import { getCheatSheet } from '@/data/cheatsheets';
+import { prefetchLessonPage } from '@/lib/route-prefetch';
 
 export function TierPage() {
   const { tierId } = useParams();
   const idNum = Number(tierId);
   const tier = TIERS.find((t) => t.id === idNum);
   useTier((tier?.id as TierId) ?? null);
+
+  // Every lesson card on this page links into LessonPage. Warm the
+  // lazy chunk on mount so the first click doesn't render the
+  // Suspense "loading…" fallback.
+  useEffect(() => {
+    prefetchLessonPage();
+  }, []);
 
   const progress = useProgress();
   const all = getAllLessons();

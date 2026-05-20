@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { Terminal } from '@/components/Terminal';
 import { TierMap } from '@/components/TierMap';
@@ -7,10 +7,21 @@ import { useTier } from '@/hooks/useTier';
 import { getAllLessons } from '@/lib/content';
 import { isLessonUnlocked } from '@/lib/unlocks';
 import { pickTip } from '@/data/tips';
+import { prefetchAboutPage, prefetchLessonPage } from '@/lib/route-prefetch';
 
 export function Home() {
   // Home has no specific tier - default to tier 1's accent.
   useTier(1);
+
+  // Warm the lazy chunks the user is most likely to hit next: every
+  // lesson card on this page links into LessonPage, and the ethics-brief
+  // CTA links into AboutPage. Calling these on mount loads the chunks
+  // in the idle period before the first click, eliminating the
+  // Suspense "loading…" flash on the first navigation.
+  useEffect(() => {
+    prefetchLessonPage();
+    prefetchAboutPage();
+  }, []);
 
   const progress = useProgress();
   const all = getAllLessons();

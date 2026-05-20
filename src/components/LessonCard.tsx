@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { Lesson } from '@/lib/content';
 import { LockBadge } from './LockBadge';
+import { prefetchLessonPage } from '@/lib/route-prefetch';
 
 interface LessonCardProps {
   lesson: Lesson;
@@ -52,6 +53,8 @@ export function LessonCard({ lesson, unlocked, completed, lockReason }: LessonCa
       to={`/lesson/${lesson.id}`}
       className="block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-lg"
       aria-label={`Open lesson: ${lesson.title}`}
+      onMouseEnter={prefetchLessonPage}
+      onFocus={prefetchLessonPage}
     >
       {inner}
     </Link>

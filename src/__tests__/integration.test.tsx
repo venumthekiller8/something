@@ -47,14 +47,17 @@ function renderApp(initialEntries: string[]) {
 }
 
 describe('integration: completing L01 from a fresh state', () => {
-  // Toast TTL timers can fire after a `user.click` event handler returns
-  // its Promise (the click is async and continues past userEvent's
-  // auto-act boundary), which surfaces a stream of harmless
-  // "An update to AchievementToast inside a test was not wrapped in
-  // act(...)" warnings. They are cosmetic - the assertions all pass
-  // through `await waitFor(...)` which itself wraps in act - but they
-  // would otherwise drown out real warnings. Capture the React
-  // warnings, drop the known act() noise, and re-emit everything else.
+  // The async submit chain in `ChallengeCard` (await `checkAnswer` ->
+  // `markChallengeComplete` -> `pushToast` -> `setState` in
+  // `AchievementToast`) crosses React's act boundary in a way RTL +
+  // userEvent v14 cannot fully wrap: the form's onSubmit calls the
+  // async `submit()` without awaiting it, so the click promise resolves
+  // before the inner state updates run, and the trailing pushToast
+  // emit lands outside `act`. The toast TTL timer leak is NOT the
+  // cause - `dismissAllToasts()` cancels every pending timer (see
+  // `src/lib/toasts.ts`), and the `beforeEach`/`afterEach` already
+  // call it. Capture React's act-warning by format-string match and
+  // re-emit anything else so real warnings are not buried.
   let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {
     globalThis.localStorage?.clear();
@@ -69,8 +72,9 @@ describe('integration: completing L01 from a fresh state', () => {
       const first = args[0];
       // React's act-warning format string is
       //   "Warning: An update to %s inside a test was not wrapped in act(...)..."
-      // with the component name passed as the next argument. Match the
-      // format literal so we don't have to enumerate component names.
+      // Match the format literal (`%s` is the component name) so we
+      // don't have to enumerate every component that subscribes to
+      // the toast queue.
       if (
         typeof first === 'string' &&
         first.includes('An update to %s inside a test was not wrapped in act')

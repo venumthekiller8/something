@@ -340,6 +340,10 @@ function ToggleRow({
   value: boolean;
   onChange: (v: boolean) => void;
 }) {
+  // The wrapping <label> already supplies the input's accessible name
+  // from the visible label + hint copy. A redundant `aria-label` on
+  // the input would override the <label> and drop the hint from the
+  // announced name, so we deliberately leave it off.
   return (
     <label className="flex items-center justify-between gap-4 py-2 cursor-pointer">
       <span>
@@ -351,7 +355,6 @@ function ToggleRow({
         checked={value}
         onChange={(e) => onChange(e.target.checked)}
         className="w-5 h-5 accent-[var(--accent)]"
-        aria-label={label}
       />
     </label>
   );

@@ -52,6 +52,17 @@ export function dismissToast(id: number): void {
   if (queue.length !== before) emit();
 }
 
+/**
+ * Clear the toast queue AND cancel every in-flight TTL timer.
+ *
+ * Cancelling the timers is the load-bearing part: without it, a
+ * trailing `setTimeout` callback would still fire on an empty queue
+ * and trigger a `setState` in `useToasts` subscribers after the test
+ * (or the user) has navigated away. The timer-cancel is folded into
+ * this single API so any caller of `dismissAllToasts` gets clean
+ * shutdown for free, both in tests (`beforeEach` / `afterEach`) and
+ * in production navigation paths.
+ */
 export function dismissAllToasts(): void {
   for (const t of pendingTimers.values()) globalThis.clearTimeout(t);
   pendingTimers.clear();

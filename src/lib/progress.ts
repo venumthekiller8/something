@@ -109,12 +109,18 @@ function migrate(raw: unknown): Progress {
     );
     return fallback;
   }
+  const xp = typeof obj.xp === 'number' && obj.xp >= 0 ? obj.xp : 0;
   return {
     schemaVersion: SCHEMA_VERSION,
     completedLessons: Array.isArray(obj.completedLessons) ? [...obj.completedLessons] : [],
     completedChallenges: { ...(obj.completedChallenges ?? {}) },
-    xp: typeof obj.xp === 'number' && obj.xp >= 0 ? obj.xp : 0,
-    level: typeof obj.level === 'number' && obj.level >= 1 ? obj.level : 1,
+    xp,
+    // `level` is derived state - always recompute from `xp` rather than
+    // trust the stored value. A forged or corrupt import that pairs
+    // `xp: 0` with `level: 99` would otherwise sail through the schema
+    // gates (every other field that drives a predicate is now
+    // validated) and feed unreal numbers into level-gated code paths.
+    level: levelForXp(xp),
     achievements: Array.isArray(obj.achievements) ? [...obj.achievements] : [],
     streak: {
       lastDay: obj.streak?.lastDay ?? null,
@@ -142,6 +148,12 @@ function migrate(raw: unknown): Progress {
  * achievement predicates (`speedrunner`, `no-wrong-answers`). Rejecting
  * malformed records here keeps a forged or corrupt import from feeding
  * unreal numbers into achievement evaluation.
+ *
+ * `level` is intentionally NOT validated against the import: it's
+ * derived state and `migrate()` recomputes it from `xp` via
+ * `levelForXp(xp)`. Any value the import claims for `level` is
+ * silently overwritten - the only source of truth for the level is
+ * the XP curve.
  */
 export function parseProgressJson(input: unknown): Progress | { error: string } {
   if (!input || typeof input !== 'object') {
@@ -394,14 +406,30 @@ class ProgressStore {
     return spend;
   }
 
+  /**
+   * Manually unlock an achievement by id. Routes through the same
+   * single-save pipeline as `markChallengeComplete` /
+   * `markLessonComplete` / `importProgress`: the post-mutation state
+   * is fed to `computeNewAchievementsAgainst` so a manual unlock
+   * that incidentally satisfies a downstream predicate (e.g., a
+   * meta-achievement "unlocked all single-lesson badges") fires
+   * that predicate in the same save, instead of waiting for the
+   * next mutation to pick it up. Returns true on a fresh unlock,
+   * false if the id was already in `progress.achievements`.
+   */
   unlockAchievement(id: string): boolean {
     if (!this.loaded) this.load();
     if (this.state.achievements.includes(id)) return false;
-    this.save({
+    const nextDraft: Progress = {
       ...this.state,
       achievements: [...this.state.achievements, id],
-    });
-    integrations.onAchievementUnlocked?.(id, this.state);
+    };
+    const cascadeIds = this.computeNewAchievementsAgainst(nextDraft);
+    const next: Progress = cascadeIds.length
+      ? { ...nextDraft, achievements: [...nextDraft.achievements, ...cascadeIds] }
+      : nextDraft;
+    this.save(next);
+    this.fireAchievementUnlocks([id, ...cascadeIds]);
     return true;
   }
 

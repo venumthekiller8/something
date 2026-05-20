@@ -10,6 +10,13 @@ import { NotFoundPage } from '@/pages/NotFoundPage';
 // grammars), so deferring them out of the entry chunk dramatically
 // shrinks the cost of the first paint. Home and TierPage stay eagerly
 // imported because they are the most likely first-paint targets.
+//
+// Eager pages (Home, TierPage) and link components (LessonCard) warm
+// the dynamic-import cache by calling the matching `prefetch*` helper
+// from `@/lib/route-prefetch`. Once the import promise resolves,
+// React.lazy uses the cached module and the Suspense fallback never
+// renders, closing the "loading…" flash that would otherwise show on
+// the first navigation away from Home/Tier.
 const LessonPage = lazy(() =>
   import('@/pages/LessonPage').then((m) => ({ default: m.LessonPage })),
 );

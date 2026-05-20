@@ -2,9 +2,11 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   progressStore,
   defaultProgress,
+  parseProgressJson,
   STORAGE_KEY,
   SCHEMA_VERSION,
 } from '../progress';
+import { levelForXp } from '../xp';
 
 beforeEach(() => {
   globalThis.localStorage?.clear();
@@ -134,5 +136,71 @@ describe('progressStore', () => {
     const s = progressStore.get().streak;
     expect(s.lastDay).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(s.count).toBe(1);
+  });
+});
+
+describe('parseProgressJson + migrate level recompute', () => {
+  it('always recomputes level from xp on load, ignoring any stored level', () => {
+    // A forged or corrupt payload claiming a high level for zero XP
+    // must not flow through. `level` is derived state - only the XP
+    // curve is the source of truth.
+    globalThis.localStorage?.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        schemaVersion: SCHEMA_VERSION,
+        completedLessons: [],
+        completedChallenges: {},
+        xp: 0,
+        level: 99,
+        achievements: [],
+      }),
+    );
+    progressStore.load();
+    expect(progressStore.get().level).toBe(levelForXp(0));
+    expect(progressStore.get().level).toBe(1);
+  });
+
+  it('recomputes level for a non-zero xp regardless of the stored level', () => {
+    globalThis.localStorage?.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        schemaVersion: SCHEMA_VERSION,
+        completedLessons: [],
+        completedChallenges: {},
+        xp: 200,
+        level: 1,
+        achievements: [],
+      }),
+    );
+    progressStore.load();
+    expect(progressStore.get().xp).toBe(200);
+    expect(progressStore.get().level).toBe(levelForXp(200));
+    expect(progressStore.get().level).toBe(3);
+  });
+
+  it('parseProgressJson normalizes level via the XP curve', () => {
+    const result = parseProgressJson({
+      schemaVersion: SCHEMA_VERSION,
+      completedLessons: [],
+      completedChallenges: {},
+      xp: 50,
+      level: 99,
+      achievements: [],
+    });
+    expect('error' in result).toBe(false);
+    if ('error' in result) return;
+    expect(result.xp).toBe(50);
+    expect(result.level).toBe(levelForXp(50));
+  });
+
+  it('parseProgressJson rejects malformed completedChallenges records', () => {
+    const result = parseProgressJson({
+      schemaVersion: SCHEMA_VERSION,
+      completedLessons: [],
+      completedChallenges: { c1: { attempts: 0, hintsUsed: 0, completedAt: 1 } },
+      xp: 0,
+      achievements: [],
+    });
+    expect('error' in result).toBe(true);
   });
 });

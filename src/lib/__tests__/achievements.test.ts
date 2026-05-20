@@ -229,7 +229,8 @@ describe('achievement integration with progress store', () => {
     progressStore.markLessonComplete('t1-l01');
     expect(progressStore.get().achievements).toContain('first-footprint');
 
-    // Marking again should not duplicate (markLessonComplete returns false).
+    // Marking again should not duplicate (markLessonComplete is
+    // idempotent and returns 0 on the second call).
     progressStore.markLessonComplete('t1-l01');
     const ach = progressStore.get().achievements;
     const count = ach.filter((id) => id === 'first-footprint').length;
