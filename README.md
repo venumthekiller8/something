@@ -116,10 +116,10 @@ The full curriculum is four tiers plus a capstone, totaling 22 lessons, 4 boss p
 `Records, certificates, and surface mapping.`
 
 - L06: DNS Records Beyond A (MX, TXT, NS, SOA, CNAME, AAAA)
-- L07: Reverse DNS and PTR records
+- L07: Reverse DNS and PTR Records
 - L08: TLS Certificates as Recon (`openssl s_client`)
 - L09: Certificate Transparency Logs (`crt.sh` + `jq`)
-- L10: HTTP Methods, OPTIONS, redirects
+- L10: HTTP Methods, OPTIONS, and Redirects
 - L11: `robots.txt`, `sitemap.xml`, `security.txt`
 - BOSS: Subdomain Hunt
 
@@ -127,30 +127,36 @@ The full curriculum is four tiers plus a capstone, totaling 22 lessons, 4 boss p
 
 `Banners, browsers, and history.`
 
-- L12: Reachability (`ping`, `traceroute`)
+- L12: Network Reachability: `ping` and `traceroute`
 - L13: Banner Grabbing with `nc`
 - L14: DevTools - Network panel
 - L15: DevTools - Sources panel (sourcemaps, JS recon)
 - L16: DevTools - Application panel (cookies, storage, service workers)
-- L17: Wayback Machine and historical recon
+- L17: Wayback Machine and Historical Recon
 - BOSS: Inside the Wire
 
 ### Tier 4 - Architect (violet)
 
 `Pipelines, methodology, and ethics.`
 
-- L18: Bash one-liners and pipelines
-- L19: Python recon scripts
-- L20: `jq` for JSON wrangling at scale
-- L21: Building a reusable recon playbook
-- L22: Ethics, scope, legal frameworks
-- CAPSTONE: Multi-stage CTF combining everything
+- L18: Bash One-Liners for Recon
+- L19: Python Recon Scripts (Standard Library)
+- L20: `jq` for JSON Wrangling at Scale
+- L21: Building a Reusable Recon Playbook
+- L22: Ethics, Scope, and Legal Frameworks
+- BOSS: Pipeline Master
+- CAPSTONE: Footprint Acme - 5-stage CTF combining DNS, certs, HTTP, JS recon, and Wayback
 
-> **Status of curriculum content (FEAT-001).** This release ships ONE seed
-> lesson per tier (L01, L06, L13, L20) plus the Tier 1 boss, all with real
-> teaching content, fully playable end-to-end. The remaining lessons and
-> bosses land in FEAT-002. The unlock graph, XP curve, and gating logic
-> are already in place and operate over whatever content is loaded.
+### Cheat Sheets
+
+Each tier ships a one-page markdown cheat sheet under `src/data/cheatsheets/`. The download button on the tier page activates the moment that tier's boss is defeated, and the cheat sheet is saved as `recon-academy-tier{N}-cheatsheet.md` via a `Blob` + `URL.createObjectURL` (no server, no extra fetch).
+
+| Tier | File                           | Covers                                                  |
+|------|--------------------------------|---------------------------------------------------------|
+| 1    | `src/data/cheatsheets/tier1.md`| `dig`, `whois`, `curl` + the headers worth reading      |
+| 2    | `src/data/cheatsheets/tier2.md`| DNS record types, `openssl s_client`, CT, HTTP methods  |
+| 3    | `src/data/cheatsheets/tier3.md`| `ping`/`traceroute`, `nc`, DevTools, Wayback CDX        |
+| 4    | `src/data/cheatsheets/tier4.md`| Bash + Python + `jq` recipes, playbook, ethics summary  |
 
 ## How progress and gating work
 

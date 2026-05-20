@@ -1,11 +1,12 @@
 ---
 id: t4-l20
 tier: 4
-order: 1
+order: 3
 title: jq for JSON Wrangling at Scale
 difficulty: 4
 xp: 125
-prerequisites: []
+prerequisites:
+  - t4-l19
 challenges:
   - id: t4-l20-c1
     type: command_completion

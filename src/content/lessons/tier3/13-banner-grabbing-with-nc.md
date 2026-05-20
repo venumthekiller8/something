@@ -1,11 +1,12 @@
 ---
 id: t3-l13
 tier: 3
-order: 1
+order: 2
 title: Banner Grabbing with nc
 difficulty: 3
 xp: 100
-prerequisites: []
+prerequisites:
+  - t3-l12
 challenges:
   - id: t3-l13-c1
     type: token_extraction

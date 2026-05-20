@@ -17,6 +17,7 @@ import { useProgress } from '@/hooks/useProgress';
 import { useTier } from '@/hooks/useTier';
 import { LessonCard } from '@/components/LessonCard';
 import { LockBadge } from '@/components/LockBadge';
+import { getCheatSheet } from '@/data/cheatsheets';
 
 export function TierPage() {
   const { tierId } = useParams();
@@ -108,10 +109,13 @@ export function TierPage() {
                 somewhere durable.
               </p>
             </div>
-            <p className="text-xs text-terminal-dim">
-              Cheat sheet content lands with FEAT-002. The unlock gate works
-              today.
-            </p>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => downloadCheatSheet(tier.id)}
+            >
+              download tier{tier.id}.md
+            </button>
           </div>
         ) : (
           <div className="panel p-4 flex items-center justify-between gap-4">
@@ -127,4 +131,23 @@ export function TierPage() {
       </section>
     </div>
   );
+}
+
+/**
+ * Build a Blob from the imported cheat-sheet markdown and trigger a
+ * download. Pure browser API - works offline once the bundle is loaded.
+ */
+function downloadCheatSheet(tier: TierId): void {
+  const md = getCheatSheet(tier);
+  if (!md) return;
+  const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `recon-academy-tier${tier}-cheatsheet.md`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  // Give the browser a tick to start the download before we revoke.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
